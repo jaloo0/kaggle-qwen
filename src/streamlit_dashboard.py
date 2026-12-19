@@ -4,7 +4,7 @@ Streamlit Dashboard for Qwen 4 Model Management
 
 Provides an interface to:
 - Configure Kaggle API credentials from Streamlit Secrets
-- Download Qwen 4 model (uncensored or standard)
+- Download Qwen 4 model (uncensored or standard) with Hugging Face auth support
 - Generate text with the model
 - Manage downloaded models
 """
@@ -69,12 +69,26 @@ if kaggle_username and kaggle_key:
     os.chmod(kaggle_json, 0o600)
     st.sidebar.info("Kaggle credentials configured locally.")
 
+# --- Hugging Face Token Section ---
+st.sidebar.header("🤗 Hugging Face Token")
+st.sidebar.markdown(
+    "Some models require Hugging Face authentication. Get a free token at:\n"
+    "[https://huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)"
+)
+hf_token = st.sidebar.text_input(
+    "Hugging Face Token",
+    type="password",
+    placeholder="hf_...",
+    help="Optional: Hugging Face token for accessing gated/models",
+    key="hf_token_input"
+)
+
 # --- Model Download Section ---
 st.sidebar.header("📥 Model Download")
 download_uncensored = st.sidebar.checkbox(
     "Try uncensored model first",
     value=False,
-    help="Will attempt to download uncensored version, fall back to standard if not available"
+    help="Will attempt to download uncensored version, fall back to standard if not available or on auth error"
 )
 
 model_dir = st.sidebar.text_input(
@@ -109,7 +123,9 @@ if st.sidebar.button("🚀 Download Qwen 4 Model", type="primary"):
                     "src/model_download.py",
                     "--uncensored" if download_uncensored else "",
                     "--model-dir",
-                    model_dir
+                    model_dir,
+                    "--hf-token",
+                    hf_token if hf_token else ""
                 ]
                 # Filter out empty strings
                 download_cmd = [c for c in download_cmd if c]
@@ -118,17 +134,33 @@ if st.sidebar.button("🚀 Download Qwen 4 Model", type="primary"):
                 
                 if result.returncode == 0:
                     st.sidebar.success("✓ Model download completed!")
-                    st.sidebar.text(result.stdout[-200:] if len(result.stdout) > 200 else result.stdout)
+                    st.sidebar.text(result.stdout[-300:] if len(result.stdout) > 300 else result.stdout)
                     
                     # Verify model files
                     files = os.listdir(model_dir)
                     st.sidebar.info(f"Downloaded {len(files)} files to {model_dir}")
+                    
+                    if len(files) > 0:
+                        st.success("Model files are now available in the dashboard!")
                 else:
                     st.sidebar.error(f"❌ Download failed!")
-                    st.sidebar.code(result.stderr[-500:] if result.stderr else result.stdout)
+                    # Show detailed error output
+                    error_output = result.stderr[-800:] if result.stderr else result.stdout
+                    st.sidebar.code(error_output)
+                    
+                    # Provide helpful troubleshooting advice
+                    st.sidebar.markdown("### 🔧 Troubleshooting Tips:")
+                    st.sidebar.markdown("""
+                    - **Kaggle credentials**: Ensure your Kaggle username/key are correct
+                    - **Hugging Face token**: Get a free token at https://huggingface.co/settings/tokens
+                    - **Model access**: Some models require Hugging Face authentication
+                    - **Network issues**: Check your internet connection on Kaggle GPU
+                    """)
                     
             except Exception as e:
                 st.sidebar.error(f"❌ Error during download: {e}")
+                import traceback
+                st.sidebar.code(traceback.format_exc())
 
 # --- Model Status ---
 st.header("Model Status")
@@ -163,8 +195,8 @@ else:
     st.info(f"Model directory not found: {model_dir}")
     st.write("Click 'Download Qwen 4 Model' above to download the model first.")
     st.code("""
-# To download manually:
-python src/model_download.py --uncensored --model-dir ./models/qwen4_standard
+# To download manually with Hugging Face token:
+python src/model_download.py --uncensored --model-dir ./models/qwen4_standard --hf-token hf_yourtoken
     """)
 
 # Text generation section
