@@ -1,0 +1,9 @@
+streamlit
+requests
+tqdm
+torch
+transformers
+huggingface_hub
+kaggle
+jupyter
+notebook
