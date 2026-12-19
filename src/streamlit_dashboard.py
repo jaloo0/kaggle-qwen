@@ -3,15 +3,19 @@
 Streamlit Dashboard for Qwen 4 Model Management
 
 Provides an interface to:
-- View model information
+- Configure Kaggle API credentials from Streamlit Secrets
+- Download Qwen 4 model (uncensored or standard)
 - Generate text with the model
 - Manage downloaded models
 """
 
 import streamlit as st
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
 import os
+import subprocess
+import sys
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
 
 # Page configuration
 st.set_page_config(
@@ -23,22 +27,115 @@ st.set_page_config(
 st.title("🤖 Qwen 4 Model Dashboard")
 st.markdown("Manage and interact with your Qwen 4 model on Kaggle GPU")
 
-# Sidebar
-st.sidebar.title("Settings")
-model_dir = st.sidebar.text_input(
-    "Model Directory",
-    value=os.path.join(".", "models", "qwen4_standard"),
-    help="Path to the downloaded Qwen 4 model directory"
+# --- Kaggle API Credentials Section ---
+st.sidebar.header("🔑 Kaggle API Credentials")
+st.sidebar.markdown(
+    "Store your Kaggle API credentials in Streamlit Secrets (`.streamlit/secrets.toml`):\n"
+    "```\n"
+    "KAGGLE_USERNAME = \"your_username\"\n"
+    "KAGGLE_KEY = \"your_api_key\"\n"
+    "```"
 )
 
-# Main content area
+# Try to read from secrets, fall back to manual input
+if "KAGGLE_USERNAME" in st.secrets and "KAGGLE_KEY" in st.secrets:
+    kaggle_username = st.secrets["KAGGLE_USERNAME"]
+    kaggle_key = st.secrets["KAGGLE_KEY"]
+    st.success("✓ Kaggle credentials loaded from Streamlit Secrets!")
+else:
+    kaggle_username = st.sidebar.text_input(
+        "Kaggle Username",
+        placeholder="your_kaggle_username",
+        help="Your Kaggle username for API authentication"
+    )
+    kaggle_key = st.sidebar.text_input(
+        "Kaggle API Key",
+        type="password",
+        placeholder="your_kaggle_api_key",
+        help="Your Kaggle API key from https://kaggle.com/settings"
+    )
+
+# Configure Kaggle CLI if we have credentials
+if kaggle_username and kaggle_key:
+    kaggle_dir = os.path.expanduser("~/.kaggle")
+    os.makedirs(kaggle_dir, exist_ok=True)
+    kaggle_json = os.path.join(kaggle_dir, "kaggle.json")
+    
+    # Write credentials to kaggle.json
+    config = {"username": kaggle_username, "key": kaggle_key}
+    with open(kaggle_json, "w") as f:
+        import json
+        json.dump(config, f)
+    os.chmod(kaggle_json, 0o600)
+    st.sidebar.info("Kaggle credentials configured locally.")
+
+# --- Model Download Section ---
+st.sidebar.header("📥 Model Download")
+download_uncensored = st.sidebar.checkbox(
+    "Try uncensored model first",
+    value=False,
+    help="Will attempt to download uncensored version, fall back to standard if not available"
+)
+
+model_dir = st.sidebar.text_input(
+    "Model Save Directory",
+    value=os.path.join(".", "models", "qwen4_standard"),
+    help="Directory where the model will be saved"
+)
+
+# Ensure model directory exists
+os.makedirs(model_dir, exist_ok=True)
+
+# Download model button
+if st.sidebar.button("🚀 Download Qwen 4 Model", type="primary"):
+    if not kaggle_username or not kaggle_key:
+        st.sidebar.error("⚠️ Please provide Kaggle credentials first!")
+    else:
+        st.sidebar.info("Starting model download...")
+        
+        # Run the model download script
+        with st.spinner("Downloading Qwen 4 model..."):
+            try:
+                # First configure kaggle api
+                result = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "kaggle", "--quiet"],
+                    capture_output=True,
+                    text=True
+                )
+                
+                # Download model using the model_download script
+                download_cmd = [
+                    sys.executable,
+                    "src/model_download.py",
+                    "--uncensored" if download_uncensored else "",
+                    "--model-dir",
+                    model_dir
+                ]
+                # Filter out empty strings
+                download_cmd = [c for c in download_cmd if c]
+                
+                result = subprocess.run(download_cmd, capture_output=True, text=True)
+                
+                if result.returncode == 0:
+                    st.sidebar.success("✓ Model download completed!")
+                    st.sidebar.text(result.stdout[-200:] if len(result.stdout) > 200 else result.stdout)
+                    
+                    # Verify model files
+                    files = os.listdir(model_dir)
+                    st.sidebar.info(f"Downloaded {len(files)} files to {model_dir}")
+                else:
+                    st.sidebar.error(f"❌ Download failed!")
+                    st.sidebar.code(result.stderr[-500:] if result.stderr else result.stdout)
+                    
+            except Exception as e:
+                st.sidebar.error(f"❌ Error during download: {e}")
+
+# --- Model Status ---
 st.header("Model Status")
 
-# Check if model directory exists
 if os.path.exists(model_dir):
     st.success(f"Model directory found: {model_dir}")
     
-    # List files in model directory
     files = os.listdir(model_dir)
     st.write(f"Files in model directory: {len(files)}")
     if files:
@@ -46,24 +143,28 @@ if os.path.exists(model_dir):
     
     # Load model and tokenizer
     if st.button("Load Model and Tokenizer"):
-        with st.spinner("Loading model..."):
-            try:
-                tokenizer = AutoTokenizer.from_pretrained(model_dir)
-                model = AutoModelForCausalLM.from_pretrained(
-                    model_dir,
-                    torch_dtype="auto",
-                    device_map="auto"
-                )
-                st.session_state["tokenizer"] = tokenizer
-                st.session_state["model"] = model
-                st.success("✓ Model and tokenizer loaded successfully!")
-            except Exception as e:
-                st.error(f"Failed to load model: {e}")
+        if not kaggle_username or not kaggle_key:
+            st.error("⚠️ Kaggle credentials not configured!")
+        else:
+            with st.spinner("Loading model and tokenizer..."):
+                try:
+                    tokenizer = AutoTokenizer.from_pretrained(model_dir)
+                    model = AutoModelForCausalLM.from_pretrained(
+                        model_dir,
+                        torch_dtype="auto",
+                        device_map="auto"
+                    )
+                    st.session_state["tokenizer"] = tokenizer
+                    st.session_state["model"] = model
+                    st.success("✓ Model and tokenizer loaded successfully!")
+                except Exception as e:
+                    st.error(f"Failed to load model: {e}")
 else:
     st.info(f"Model directory not found: {model_dir}")
-    st.write("Please download the model first using the model downloader.")
+    st.write("Click 'Download Qwen 4 Model' above to download the model first.")
     st.code("""
-python src/model_download.py --uncensored
+# To download manually:
+python src/model_download.py --uncensored --model-dir ./models/qwen4_standard
     """)
 
 # Text generation section

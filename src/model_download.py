@@ -4,14 +4,29 @@ Qwen 4 Model Downloader
 
 Downloads Qwen 4 model from Hugging Face.
 Tries uncensored version first, falls back to standard model.
+Uses Kaggle API credentials configured in kaggle.json.
 """
 
 import os
 import sys
 import argparse
+import json
 from huggingface_hub import HfApi, hf_hub_download
 from tqdm import tqdm
 import torch
+
+
+def setup_kaggle_credentials(username, api_key):
+    """Configure Kaggle API credentials."""
+    kaggle_dir = os.path.expanduser("~/.kaggle")
+    os.makedirs(kaggle_dir, exist_ok=True)
+    kaggle_json = os.path.join(kaggle_dir, "kaggle.json")
+    
+    config = {"username": username, "key": api_key}
+    with open(kaggle_json, "w") as f:
+        json.dump(config, f)
+    os.chmod(kaggle_json, 0o600)
+    print(f"Kaggle credentials saved to {kaggle_json}")
 
 
 def download_model_with_progress(repo_id, filename, dest_dir):
@@ -65,6 +80,16 @@ def main():
     
     model_dir = args.model_dir
     os.makedirs(model_dir, exist_ok=True)
+    
+    # If credentials not already set up, prompt for them
+    kaggle_json = os.path.expanduser("~/.kaggle/kaggle.json")
+    credentials_configured = os.path.exists(kaggle_json)
+    
+    if not credentials_configured:
+        print("Kaggle credentials not found. Please configure them first.")
+        username = input("Enter Kaggle username: ")
+        api_key = input("Enter Kaggle API key: ")
+        setup_kaggle_credentials(username, api_key)
     
     # Try uncensored model first if requested
     if args.uncensored:
